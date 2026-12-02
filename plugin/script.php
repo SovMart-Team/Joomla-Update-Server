@@ -69,7 +69,10 @@ return new class () implements ServiceProviderInterface {
                 {
                     try {
                         $params = $this->loadPluginParams();
-                        $this->manager->restore($params);
+
+                        if ((int) $params->get('_manual_override', 0) !== 1) {
+                            $this->manager->restore($params);
+                        }
                     } catch (\Throwable $exception) {
                         $this->application->enqueueMessage(
                             Text::sprintf(
@@ -131,9 +134,38 @@ return new class () implements ServiceProviderInterface {
 
                     $record               = new \stdClass();
                     $record->extension_id = (int) $plugin->extension_id;
-                    $record->enabled      = 1;
                     $record->params       = (string) $params;
+
+                    if ($type === 'install') {
+                        $record->enabled = 1;
+                    }
+
                     $this->database->updateObject('#__extensions', $record, 'extension_id');
+
+                    if ($type !== 'install' && (int) ($plugin->enabled ?? 0) !== 1) {
+                        $params->set('_resume_on_enable', 1);
+                        $this->manager->savePluginParams($params);
+
+                        if ((int) $params->get('_manual_override', 0) !== 1) {
+                            try {
+                                $this->manager->restore($params);
+                            } catch (\Throwable $exception) {
+                                $this->application->enqueueMessage(
+                                    Text::sprintf(
+                                        'PLG_SYSTEM_SOVMARTUPDATESERVER_RESTORE_ERROR',
+                                        $exception->getMessage()
+                                    ),
+                                    'warning'
+                                );
+                            }
+                        }
+
+                        return true;
+                    }
+
+                    if ((int) $params->get('_manual_override', 0) === 1) {
+                        return true;
+                    }
 
                     try {
                         $location = $this->manager->apply(
@@ -166,7 +198,7 @@ return new class () implements ServiceProviderInterface {
                 private function loadPluginRecord(): object
                 {
                     $query = $this->database->getQuery(true)
-                        ->select(['extension_id', 'params'])
+                        ->select(['extension_id', 'enabled', 'params'])
                         ->from($this->database->quoteName('#__extensions'))
                         ->where($this->database->quoteName('type') . ' = ' . $this->database->quote('plugin'))
                         ->where($this->database->quoteName('folder') . ' = ' . $this->database->quote('system'))

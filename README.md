@@ -42,6 +42,14 @@ targets files referenced by that metadata. Signed target download URLs must
 return the declared ZIP with HTTP 200, matching length and hash, and an
 attachment filename ending in `.zip`.
 
-On uninstall, the plugin restores the update channel and trusted root that were
-active before its first installation, provided the core update site is still
-managed by this plugin.
+Disabling or uninstalling the plugin restores the update channel and trusted
+root that were active before its first installation. Re-enabling it restores the
+SovMart channel and its trusted root on the next administrator or CLI request.
+
+An administrator can choose another Joomla update server while the plugin stays
+enabled. The plugin then pauses its SovMart management and preserves that choice.
+Choosing the original server restores its saved TUF root. An unrelated TUF
+server needs a separately trusted root; the plugin removes its own root and
+shows a warning rather than trusting a root fetched from that server. Choosing
+the SovMart URL again resumes automatic management. Disabling a paused plugin
+leaves the manually selected server in place; re-enabling it resumes SovMart.

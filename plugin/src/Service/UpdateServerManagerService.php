@@ -15,6 +15,7 @@ final class UpdateServerManagerService
     public const MAX_ROOT_BYTES = 1024 * 1024;
 
     private const PLUGIN_ELEMENT = 'sovmartupdateserver';
+    private const OFFICIAL_REPOSITORY_URL = 'https://update.joomla.org/cms/';
 
     public function __construct(private readonly DatabaseInterface $database)
     {
@@ -138,7 +139,14 @@ final class UpdateServerManagerService
             ->bind(':id', $updateSiteId, ParameterType::INTEGER);
         $current = $this->database->setQuery($query)->loadObject();
 
-        if ($current === null || (string) $current->location !== $managedLocation || (string) $current->type !== 'tuf') {
+        $isManagedSite = $current !== null
+            && (string) $current->location === $managedLocation
+            && (string) $current->type === 'tuf';
+        $isPreviousSite = $current !== null
+            && (string) $current->location === (string) $params->get('_backup_update_site_location', '')
+            && (string) $current->type === (string) $params->get('_backup_update_site_type', '');
+
+        if (!$isManagedSite && !$isPreviousSite) {
             return false;
         }
 
@@ -173,6 +181,108 @@ final class UpdateServerManagerService
         }
 
         return true;
+    }
+
+    public function hasManualUpdateServerSelection(string $managedLocation): bool
+    {
+        $params = $this->getComponentParams();
+
+        return (string) $params->get('updatesource', 'default') !== 'custom'
+            || (string) $params->get('customurl', '') !== $managedLocation;
+    }
+
+    public function getSelectedUpdateServerLocation(): string
+    {
+        $params = $this->getComponentParams();
+
+        return (string) $params->get('updatesource', 'default') === 'custom'
+            ? trim((string) $params->get('customurl', ''))
+            : self::OFFICIAL_REPOSITORY_URL;
+    }
+
+    public function releaseToSelectedServer(Registry $pluginParams): ?string
+    {
+        $location = $this->getSelectedUpdateServerLocation();
+
+        if ($location === '') {
+            throw new \InvalidArgumentException('The selected Joomla update server URL is empty.');
+        }
+
+        $type = pathinfo($location, PATHINFO_EXTENSION) === 'xml'
+            ? 'collection'
+            : 'tuf';
+
+        $coreExtensionId = $this->getCoreExtensionId();
+        $updateSite      = $this->getCoreUpdateSite($coreExtensionId);
+        $updateSiteId    = (int) $updateSite->update_site_id;
+        $backupLocation  = (string) $pluginParams->get('_backup_update_site_location', '');
+        $backupType      = (string) $pluginParams->get('_backup_update_site_type', '');
+        $trustedRoot     = base64_decode((string) $pluginParams->get('_backup_tuf_root', ''), true);
+        $hasBackupRoot   = is_string($trustedRoot) && $trustedRoot !== '';
+        $matchesBackup   = $location === $backupLocation && $type === $backupType;
+
+        $this->database->transactionStart();
+
+        try {
+            $site                       = new \stdClass();
+            $site->update_site_id       = $updateSiteId;
+            $site->location             = $location;
+            $site->type                 = $type;
+            $site->enabled              = 1;
+            $site->last_check_timestamp = 0;
+            $this->database->updateObject('#__update_sites', $site, 'update_site_id');
+
+            if ($matchesBackup && $hasBackupRoot) {
+                $this->restoreTrustedRoot($updateSiteId, $trustedRoot);
+            } else {
+                $this->restoreTrustedRoot($updateSiteId, null);
+            }
+
+            $this->clearCoreUpdateCache($coreExtensionId, $updateSiteId);
+            $this->database->transactionCommit();
+        } catch (\Throwable $exception) {
+            $this->database->transactionRollback();
+            throw $exception;
+        }
+
+        if ($type === 'tuf' && (!$matchesBackup || !$hasBackupRoot)) {
+            return 'The selected TUF server requires its own trusted root.json before Joomla can check updates.';
+        }
+
+        return null;
+    }
+
+    public function isManagedPluginAmong(array $extensionIds): bool
+    {
+        $ids = array_values(array_filter(array_map('intval', $extensionIds), static fn (int $id): bool => $id > 0));
+
+        if ($ids === []) {
+            return false;
+        }
+
+        $query = $this->database->getQuery(true)
+            ->select('COUNT(*)')
+            ->from($this->database->quoteName('#__extensions'))
+            ->where($this->database->quoteName('extension_id') . ' IN (' . implode(',', $ids) . ')')
+            ->where($this->database->quoteName('type') . ' = ' . $this->database->quote('plugin'))
+            ->where($this->database->quoteName('folder') . ' = ' . $this->database->quote('system'))
+            ->where($this->database->quoteName('element') . ' = ' . $this->database->quote(self::PLUGIN_ELEMENT));
+
+        return (int) $this->database->setQuery($query)->loadResult() > 0;
+    }
+
+    public function isManagedPluginDisabled(): bool
+    {
+        $query = $this->database->getQuery(true)
+            ->select($this->database->quoteName('enabled'))
+            ->from($this->database->quoteName('#__extensions'))
+            ->where($this->database->quoteName('type') . ' = ' . $this->database->quote('plugin'))
+            ->where($this->database->quoteName('folder') . ' = ' . $this->database->quote('system'))
+            ->where($this->database->quoteName('element') . ' = ' . $this->database->quote(self::PLUGIN_ELEMENT));
+
+        $enabled = $this->database->setQuery($query)->loadResult();
+
+        return $enabled !== null && (int) $enabled === 0;
     }
 
     public function savePluginParams(Registry $params): void

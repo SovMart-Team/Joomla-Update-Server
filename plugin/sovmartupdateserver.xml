@@ -7,7 +7,7 @@
     <license>GNU General Public License version 2 or later</license>
     <authorEmail>info@sovmart.ru</authorEmail>
     <authorUrl>https://sovmart.ru</authorUrl>
-    <version>1.0.0</version>
+    <version>1.0.2</version>
     <description>PLG_SYSTEM_SOVMARTUPDATESERVER_XML_DESCRIPTION</description>
     <namespace path="src">Joomla\Plugin\System\SovmartUpdateServer</namespace>
     <scriptfile>script.php</scriptfile>
@@ -33,6 +33,9 @@
                 <field name="_backup_tuf_root" type="hidden" filter="raw" />
                 <field name="_backup_component_params" type="hidden" filter="raw" />
                 <field name="_managed_location" type="hidden" filter="raw" />
+                <field name="_manual_override" type="hidden" filter="integer" />
+                <field name="_manual_override_location" type="hidden" filter="raw" />
+                <field name="_resume_on_enable" type="hidden" filter="integer" />
             </fieldset>
         </fields>
     </config>
